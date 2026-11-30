@@ -200,7 +200,62 @@ HoKit 重签 success、`hdc install -r` 成功，设备侧 `ccchimneyyy.dsh.go /
   显式检查 `Connect failed`、检查 `[Fail]` 输出、装完用 `bm dump` 核版本。
   另加 `scripts/install-when-online.sh`：设备上线后自动装并核验（日志 `/root/install-v95-online.log`）。
 
-## 6b. 整体 merge 可行性预演（2026-11-26，隔离工作树 `probe/merge-main`）
+## 6b. 第三次整体 merge（2026-11-30，上游 v1.5.0 + 声音与触感）
+
+| 项 | 值 |
+| --- | --- |
+| 上游 `origin/main` | `91550e6c2`（Merge PR #2276），比上次前进 62 个提交；新增 tag `v1.4.1` / `v1.5.0` |
+| 合并前 HEAD | `828a6022e`（回退点记在 `hap-build/ROLLBACK-merge-main-1130.txt`） |
+| merge commit | `743dd1c7f` |
+| 领先/落后（合并后） | 领先 89、落后 0 |
+
+**又踩了 origin refspec 的坑**：`git fetch origin main` 只更新 `FETCH_HEAD`，`origin/main` 不动；
+必须 `git fetch origin '+refs/heads/main:refs/remotes/origin/main'`。这条 refspec 该补进
+`remote.origin.fetch`（本次仍未补，下次照旧）。
+
+### 6b.1 上游这 62 个提交
+
+- **v1.5.0 发布**（tag `v1.5.0`）：右侧栏信息页按卡片重做、工作区分支的 PR/CI 状态、
+  本地插件归档导入（Android）、小屋聊天记录与插件市场风险提示；
+- **声音与触感（feel）**：haptics + UI 音效统一到一处，触感语法（反引号 fence 计数修正等）；
+- **ohos 图片库**：接受发版 runner 的 SDK 26.0.0.105、包装脚本按 `runtimes.json` 记下的
+  C++ 编译器配对；
+- **`runtime/patches` 无变化**（仍 266 个 diff）→ 可复用 `build/compose95`，**不重编 runtime**；
+- Dart 改 238 文件 → 必须重出 AOT。
+
+### 6b.2 冲突与插曲
+
+**只有 2 处二进制冲突**：`app/test/settings/goldens/interface_dark.png` /
+`interface_light.png`——上游重录了设置页 golden，我们没改设置页 UI，直接取上游版本
+（`git checkout --theirs`）。
+
+**插曲：drvfs 的 I/O 抽风**。第一次 `git merge` 在写 `index.lock` 时报一串
+`Input/output error` 并失败。检查后工作树健康（HEAD 未变、无 `MERGE_HEAD`、
+无 `index.lock`、磁盘 227G 可用），直接重试即成功。**不要在这种时候去 `git reset --hard`
+或清理锁文件**——先确认没有半合并残骸，再原地重试。
+
+另：`flutter analyze` 第一次卡在 flutter SDK 自身的 `git remote-https` 上 15 分钟
+（只打了 root 警告），杀掉后用 `flutter analyze --no-pub` 重跑通过（147s）。
+
+### 6b.3 验证
+
+| 检查 | 结果 |
+| --- | --- |
+| `l10n_merge --check` | ✅ 82 parts / 9137 keys |
+| `guide_sync --check` | ✅ 38 files |
+| `flutter analyze --no-pub` | ✅ No issues found |
+| `check-arkts.sh --sdk /root/sdk --hms-stubs` | ✅ RC=0、0 error |
+| patches 自洽 | ✅ 266 == series 266 |
+
+### 6b.4 出包 v96
+
+- **runtime**：复用 `build/compose95`（patches 无变化）。注意 `derive-version.sh 95 96`
+  又把 runtime 搜索列表里的 `compose95` 弄丢了，只剩 `compose96/93/74/73`——
+  已在 `fullhap96.sh` 补回 `compose95` 作为第二候选（**每次派生都要检查这一行**）。
+- **AOT**：run `46430048814`（HEAD `743dd1c7f`），排队中。
+- 出包/装机结果另记 `hap-build/BUILD-v96.txt`。
+
+## 6c. 整体 merge 可行性预演（2026-11-26，隔离工作树 `probe/merge-main`）
 
 第 3/4 节曾保守判断「整体 rebase 冲突面大、风险高」。用 `git merge-tree --write-tree`
 只读预演 + 隔离工作树实做，**推翻该判断**：
