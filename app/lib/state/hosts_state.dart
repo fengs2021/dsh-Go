@@ -151,9 +151,14 @@ class HostsController extends Notifier<HostsState> {
 
   Future<void> _load() async {
     final owner = ref;
-    late final SharedPreferences prefs;
+    // 读取失败（store 打不开、某个 key 类型不对）必须报成 readError，和「JSON 坏了」区分开：
+    // 前者要让人重试，后者只是跳过那一条。所以读取放在外层 try，解析放在内层 try。
+    final String? sshRaw;
+    final String? webRaw;
     try {
-      prefs = await SharedPreferences.getInstance();
+      final prefs = await SharedPreferences.getInstance();
+      sshRaw = prefs.getString(prefsKey);
+      webRaw = prefs.getString(webPrefsKey);
     } catch (error, stack) {
       // An unreadable store may still contain hosts. Keep that distinct from a missing host.
       if (owner.mounted) {
@@ -166,16 +171,15 @@ class HostsController extends Notifier<HostsState> {
     var sshHosts = const <SshHostConfig>[];
     var webHosts = const <WebHostConfig>[];
     try {
-      List<Object?>? listOf(String key) {
-        final raw = prefs.getString(key);
+      List<Object?>? parse(String? raw) {
         if (raw == null) return null;
         final decoded = jsonDecode(raw);
         return decoded is List ? decoded : null;
       }
 
-      final ssh = listOf(prefsKey);
+      final ssh = parse(sshRaw);
       if (ssh != null) sshHosts = ssh.map(SshHostConfig.fromJson).whereType<SshHostConfig>().toList();
-      final web = listOf(webPrefsKey);
+      final web = parse(webRaw);
       if (web != null) webHosts = web.map(WebHostConfig.fromJson).whereType<WebHostConfig>().toList();
     } catch (_) {
       // Keep the existing fallback for corrupt JSON in a readable store.
