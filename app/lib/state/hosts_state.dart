@@ -105,13 +105,14 @@ final secretStoreProvider = Provider<SecretStore>((ref) => SecureSecretStore());
 // ── Saved remote hosts ───────────────────────────────────────────────────────
 
 class HostsState {
-  const HostsState({this.ssh = const [], this.web = const [], this.loaded = false});
+  const HostsState({this.ssh = const [], this.web = const [], this.loaded = false, this.readError});
 
   final List<SshHostConfig> ssh;
 
   /// 远程 DSH hosts: dsh-bridge or a plain `dsh web` over HTTP.
   final List<WebHostConfig> web;
   final bool loaded;
+  final AsyncError<Never>? readError;
 
   SshHostConfig? sshById(String id) {
     for (final h in ssh) {
@@ -137,23 +138,34 @@ class HostsController extends Notifier<HostsState> {
   static const webPrefsKey = 'remote_web_hosts';
 
   SecretStore get _secrets => ref.read(secretStoreProvider);
-  late Future<void> _loaded;
+  Future<void>? _loadAttempt;
 
   @override
   HostsState build() {
-    _loaded = _load();
+    _loadAttempt = _load();
     return const HostsState();
   }
 
-  /// Completes once the saved list has been read (writes wait for it, so an
-  /// early save can't clobber what's on disk).
-  Future<void> get ready => _loaded;
+  /// Shares the current read. A failed read is retried on the next request.
+  Future<void> get ready => _loadAttempt ??= _load();
 
   Future<void> _load() async {
+    final owner = ref;
+    late final SharedPreferences prefs;
+    try {
+      prefs = await SharedPreferences.getInstance();
+    } catch (error, stack) {
+      // An unreadable store may still contain hosts. Keep that distinct from a missing host.
+      if (owner.mounted) {
+        _loadAttempt = null;
+        state = HostsState(readError: AsyncError(error, stack));
+      }
+      return;
+    }
+
     var sshHosts = const <SshHostConfig>[];
     var webHosts = const <WebHostConfig>[];
     try {
-      final prefs = await SharedPreferences.getInstance();
       List<Object?>? listOf(String key) {
         final raw = prefs.getString(key);
         if (raw == null) return null;
@@ -166,9 +178,17 @@ class HostsController extends Notifier<HostsState> {
       final web = listOf(webPrefsKey);
       if (web != null) webHosts = web.map(WebHostConfig.fromJson).whereType<WebHostConfig>().toList();
     } catch (_) {
-      // No preferences backend (tests) or a corrupt entry: start empty.
+      // Keep the existing fallback for corrupt JSON in a readable store.
     }
-    state = HostsState(ssh: sshHosts, web: webHosts, loaded: true);
+    if (owner.mounted) {
+      state = HostsState(ssh: sshHosts, web: webHosts, loaded: true);
+    }
+  }
+
+  Future<bool> _waitForSnapshot() async {
+    final owner = ref;
+    await ready;
+    return owner.mounted && state.loaded;
   }
 
   /// Publishes [ssh] and writes that list. A false result leaves the
@@ -198,7 +218,11 @@ class HostsController extends Notifier<HostsState> {
   /// Returns the preferences write result. A false result does not undo the
   /// in-memory config or any completed secret operations.
   Future<bool> saveSsh(SshHostConfig config, {SshSecrets? secrets}) async {
-    await _loaded;
+    if (!await _waitForSnapshot()) return false;
+    return _saveLoaded(config, secrets: secrets);
+  }
+
+  Future<bool> _saveLoaded(SshHostConfig config, {SshSecrets? secrets}) async {
     ref.read(readListCredentialEpochProvider.notifier).advance();
     if (secrets != null) await _writeSecrets(config, secrets);
     final hosts = [...state.ssh];
@@ -238,11 +262,13 @@ class HostsController extends Notifier<HostsState> {
     );
   }
 
-  Future<SshSecrets> loadSecrets(String id) async {
+  /// Editors need a complete read before writing the loaded credentials back.
+  Future<SshSecrets> loadSecrets(String id, {bool throwOnReadError = false}) async {
     Future<String?> get(String key) async {
       try {
         return await _secrets.read(key);
       } catch (_) {
+        if (throwOnReadError) rethrow;
         return null;
       }
     }
@@ -258,7 +284,7 @@ class HostsController extends Notifier<HostsState> {
   /// Adds or replaces a 远程 DSH. With [secrets], stores exactly the one
   /// credential given (password or token) and deletes the other kind.
   Future<bool> saveWeb(WebHostConfig config, {WebHostSecrets? secrets}) async {
-    await _loaded;
+    await ready;
     ref.read(readListCredentialEpochProvider.notifier).advance();
     if (secrets != null) await _writeWebSecrets(config.id, secrets);
     final hosts = [...state.web];
@@ -301,7 +327,7 @@ class HostsController extends Notifier<HostsState> {
 
   /// Removes a 远程 DSH and its secrets; switches back to 本机 if it was active.
   Future<void> removeWeb(String id) async {
-    await _loaded;
+    await ready;
     await _persistWeb([...state.web.where((h) => h.id != id)]);
     for (final key in [WebHostSecrets.passwordKey(id), WebHostSecrets.tokenKey(id)]) {
       try {
@@ -312,9 +338,10 @@ class HostsController extends Notifier<HostsState> {
   }
 
   /// Removes the host and its secrets; switches back to 本机 if it was active.
-  Future<void> removeSsh(String id) async {
-    await _loaded;
-    await _persist([...state.ssh.where((h) => h.id != id)]);
+  /// Returns whether the host list was saved; credential cleanup remains best effort.
+  Future<bool> removeSsh(String id) async {
+    if (!await _waitForSnapshot()) return false;
+    final saved = await _persist([...state.ssh.where((h) => h.id != id)]);
     for (final key in [
       SshSecrets.passwordKey(id),
       SshSecrets.privateKeyKey(id),
@@ -326,20 +353,23 @@ class HostsController extends Notifier<HostsState> {
       } catch (_) {}
     }
     unawaited(ref.read(activeHostProvider.notifier).forget((h) => h == HostRef.ssh(id)));
+    return saved;
   }
 
   /// Trust on first use: remembers the key the person accepted.
   Future<void> pinHostKey(String id, PresentedHostKey key) async {
+    if (!await _waitForSnapshot()) return;
     final host = state.sshById(id);
     if (host == null) return;
-    await saveSsh(host.copyWith(hostKeyType: () => key.type, hostKeyFingerprint: () => key.fingerprint));
+    await _saveLoaded(host.copyWith(hostKeyType: () => key.type, hostKeyFingerprint: () => key.fingerprint));
   }
 
   /// Forgets the pinned key (after the person confirmed the machine changed).
   Future<void> resetHostKey(String id) async {
+    if (!await _waitForSnapshot()) return;
     final host = state.sshById(id);
     if (host == null) return;
-    await saveSsh(host.copyWith(hostKeyType: () => null, hostKeyFingerprint: () => null));
+    await _saveLoaded(host.copyWith(hostKeyType: () => null, hostKeyFingerprint: () => null));
   }
 }
 

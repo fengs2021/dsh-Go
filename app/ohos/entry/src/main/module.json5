@@ -28,7 +28,8 @@
         "launchType": "singleton",
         "backgroundModes": [
           "dataTransfer",
-          "audioPlayback"
+          "audioPlayback",
+          "audioRecording"
         ],
         "metadata": [
           {

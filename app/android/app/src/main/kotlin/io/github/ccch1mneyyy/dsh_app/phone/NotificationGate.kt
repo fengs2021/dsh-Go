@@ -20,7 +20,7 @@ import java.util.concurrent.atomic.AtomicReference
 
 /**
  * [UserGate] without the accessibility overlay: a heads-up notification with
- * 允许一次 / 拒绝 / 停止 (30 s → deny), and for `handoff` 继续 / 停止.
+ * 允许一次 / 拒绝 / 停止 (120 s → timeout), and for `handoff` 继续 / 停止.
  *
  * The buttons fire broadcasts to a receiver registered for this one question, under an action
  * name that carries a fresh random nonce. Shared presentations also bind that nonce to the
@@ -57,7 +57,7 @@ class NotificationGate(
         // authorizes one step, so it gets the two-answer form instead of a 本轮 grant.
         val round = request.allowRound && request.visualScope == null
         val buttons = buildList {
-            add(AppStrings.get(app, R.string.overlay_allow_once) to "allow")
+            if (request.appPackages.isEmpty()) add(AppStrings.get(app, R.string.overlay_allow_once) to "allow")
             if (round) add(AppStrings.get(app, R.string.overlay_allow_round) to "round")
             add(AppStrings.get(app, R.string.overlay_decline) to "deny")
         }
@@ -73,6 +73,7 @@ class NotificationGate(
         return when (choice) {
             "allow" -> Decision.ALLOW_ONCE
             "round" -> Decision.ALLOW_APP_FOR_TASK
+            null -> Decision.TIMEOUT
             else -> Decision.DENY
         }
     }

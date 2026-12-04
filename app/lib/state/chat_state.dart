@@ -14,7 +14,7 @@ import 'chat_error_text.dart';
 import 'connection_state.dart';
 import 'hosts_state.dart';
 import 'models_state.dart';
-import 'notify_state.dart' show appForegroundProvider;
+import 'notify_state.dart' show appForegroundProvider, callChatProvider;
 import 'run_pulse.dart';
 import 'sessions_state.dart';
 
@@ -703,8 +703,16 @@ class ChatController extends Notifier<ChatState> {
     if (_sameClock) {
       _quiet = false;
     } else {
-      _onScreen(ref.read(appForegroundProvider), building: true);
-      ref.listen(appForegroundProvider, (_, onScreen) => _onScreen(onScreen));
+      final host = ref.read(activeHostProvider);
+      bool liveNeeded() {
+        if (ref.read(appForegroundProvider)) return true;
+        final call = ref.read(callChatProvider);
+        return call != null && call.host == host && call.sessionId == sessionId;
+      }
+
+      _onScreen(liveNeeded(), building: true);
+      ref.listen(appForegroundProvider, (_, _) => _onScreen(liveNeeded()));
+      ref.listen(callChatProvider, (_, _) => _onScreen(liveNeeded()));
     }
     // Token speed and compaction for the activity pill (see run_pulse.dart).
     final pulse = ref.watch(runPulseProvider(sessionId));

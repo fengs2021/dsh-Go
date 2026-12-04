@@ -174,15 +174,18 @@ List<CompanionLogEntry> companionLogFromLight(
 ];
 
 /// The log of her full-mode session: what the person said, what she said, and
-/// what she used on the host in between. [asides] are what she said about the
-/// screen (kept on this phone, oldest first), each before the first turn that
-/// came after it; [artifacts], the files her turns left, each after its turn;
+/// what she used on the host in between. [phoneScreenLines] retain old phone
+/// lines absent from the fetched host events. [hostScreenLineIds] are canonical
+/// message IDs, not the transcript's `a<seq>` display IDs. Dated screen lines
+/// merge by speaking time; other host items keep journal order. [artifacts]
+/// are the files her turns left, each after its turn;
 /// [olderToCome] while earlier turns are still to be fetched.
 List<CompanionLogEntry> companionLogFromChat(
   List<ChatItem> items, {
   Map<String, String> emotions = const {},
   Map<String, String> actions = const {},
-  List<({DateTime at, String text})> asides = const [],
+  List<({String id, DateTime at, String text})> phoneScreenLines = const [],
+  Set<String> hostScreenLineIds = const {},
   List<TurnArtifacts> artifacts = const [],
   bool olderToCome = false,
 }) {
@@ -198,8 +201,25 @@ List<CompanionLogEntry> companionLogFromChat(
     _readLabels = labels;
   }
   final out = <CompanionLogEntry>[];
+  // A late host append can carry an earlier speaking time than its predecessor.
+  final start = olderToCome
+      ? items.map(_timeOf).nonNulls.fold<DateTime?>(null, (first, at) => first == null || at.isBefore(first) ? at : first)
+      : null;
+  // Equal times keep each source's order, with host lines before phone lines.
+  final asides = <CompanionLogEntry>[
+    for (final item in items)
+      if (item is AssistantChatItem && item.screenLine && item.time != null)
+        ...(_read[item] ??= [?_entryOf(item, emotions, actions)]),
+    for (final line in phoneScreenLines)
+      if (!hostScreenLineIds.contains(line.id) &&
+          (!olderToCome || (start != null && !line.at.isBefore(start))))
+        CompanionLogEntry.her(line.text, at: line.at, screen: true),
+  ].indexed.toList()
+    ..sort((a, b) {
+      final time = a.$2.at!.compareTo(b.$2.at!);
+      return time == 0 ? a.$1.compareTo(b.$1) : time;
+    });
   var aside = 0;
-  var timed = false;
   // Files of turns before the earliest one fetched wait for that turn.
   var file = 0;
   if (olderToCome) {
@@ -212,33 +232,35 @@ List<CompanionLogEntry> companionLogFromChat(
     while (seq != null && file < artifacts.length && artifacts[file].endSeq < seq) {
       out.add(CompanionLogEntry.files(artifacts[file++]));
     }
-    final at = switch (item) {
-      UserChatItem(:final time) => time,
-      AssistantChatItem(:final time) => time,
-      _ => null,
-    };
-    while (at != null && aside < asides.length && asides[aside].at.isBefore(at)) {
-      final line = asides[aside++];
-      // Older than every turn fetched so far: it waits for the turns around it.
-      if (timed || !olderToCome) out.add(CompanionLogEntry.her(line.text, at: line.at, screen: true));
+    // Its original seq still anchors files even when its words move earlier.
+    if (item is AssistantChatItem && item.screenLine && item.time != null) {
+      continue;
     }
-    if (at != null) timed = true;
+    final at = _timeOf(item);
+    while (at != null && aside < asides.length && asides[aside].$2.at!.isBefore(at)) {
+      out.add(asides[aside++].$2);
+    }
     final kept = _read[item] ??= [?_entryOf(item, emotions, actions)];
     out.addAll(kept);
   }
-  // Files of the last turns came at its end; what she said about the screen
-  // after the last line is later still (the order a next turn keeps too).
+  // Files of the last fetched turn follow its messages.
   for (final group in artifacts.skip(file)) {
     out.add(CompanionLogEntry.files(group));
   }
   for (final line in asides.skip(aside)) {
-    out.add(CompanionLogEntry.her(line.text, at: line.at, screen: true));
+    out.add(line.$2);
   }
   return out;
 }
 
 Expando<List<CompanionLogEntry>> _read = Expando();
 int? _readLabels;
+
+DateTime? _timeOf(ChatItem item) => switch (item) {
+  UserChatItem(:final time) => time,
+  AssistantChatItem(:final time) => time,
+  _ => null,
+};
 
 int? _seqOf(ChatItem item) => switch (item) {
   UserChatItem(:final seq) => seq,
@@ -253,8 +275,8 @@ CompanionLogEntry? _entryOf(ChatItem item, Map<String, String> emotions, Map<Str
       final said = companionSaidText(withoutAppNotes(text));
       // A view of hers answered: what was picked, as the chat shows it.
       return said.isEmpty ? null : CompanionLogEntry.you(dshUiReplyChip(said) ?? said, at: time);
-    case AssistantChatItem(:final id, :final text, :final streaming, :final time):
-      return _her(text, emotions, actions, streaming: streaming, messageId: id, at: time);
+    case AssistantChatItem(:final id, :final text, :final streaming, :final time, :final screenLine):
+      return _her(text, emotions, actions, streaming: streaming, messageId: id, at: time, screen: screenLine);
     case ToolChatItem():
       final view = ToolView.of(item);
       final subject = view.summary.trim();
@@ -275,6 +297,7 @@ CompanionLogEntry? _her(
   bool streaming = false,
   String? messageId,
   DateTime? at,
+  bool screen = false,
 }) {
   final words = parseCompanionReply(text, streaming: streaming, emotions: emotions, actions: actions).words;
   if (words.isEmpty) return null;
@@ -282,7 +305,12 @@ CompanionLogEntry? _her(
   // Drawn as Markdown, it keeps its own spacing (a code block's indents): only
   // her marks come out, as in the main chat.
   final markup = companionWithoutMarks(text, streaming: streaming);
-  return CompanionLogEntry.her(_looksRich(markup) ? markup : words, messageId: messageId, at: at);
+  return CompanionLogEntry.her(
+    _looksRich(markup) ? markup : words,
+    messageId: messageId,
+    at: at,
+    screen: screen,
+  );
 }
 
 /// Wraps what of hers the chat would draw (a rich reply, a tool's images) in
