@@ -69,6 +69,21 @@ export default class PipPlugin implements FlutterPlugin, MethodCallHandler {
         result.success(true);
         return;
       }
+      case 'setPrefs': {
+        const enabled: boolean = call.argument('enabled') === true;
+        const outside: boolean = call.argument('outside') === true;
+        const inside: boolean = call.argument('inside') === true;
+        state.setPrefs(enabled, outside, inside);
+        // 关掉哪一侧就立刻收掉哪一侧，不等下一次状态推送。
+        if (!state.showInside()) {
+          state.hide();
+        }
+        if (!state.showOutside()) {
+          FloatWindowManager.getInstance().hide();
+        }
+        result.success(true);
+        return;
+      }
       case 'setTheme': {
         state.setTheme(PipPlugin.parseTheme(call));
         result.success(true);

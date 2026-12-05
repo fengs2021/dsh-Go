@@ -82,6 +82,10 @@ export class PipState {
   toolsDone: number = 0;
   /// 系统悬浮窗的胶囊态；应用内浮层不用它（浮层自己就是 MINI/EXPANDED 两档）。
   compact: boolean = false;
+  /// 三个开关由 Dart 侧设置页下发：总开关、软件外、软件内。
+  enabled: boolean = true;
+  outside: boolean = true;
+  inside: boolean = true;
   theme: PipTheme = defaultPipTheme(false);
 
   private listeners: Array<() => void> = [];
@@ -186,6 +190,29 @@ export class PipState {
   setTheme(theme: PipTheme): void {
     this.theme = theme;
     this.notify();
+  }
+
+  setPrefs(enabled: boolean, outside: boolean, inside: boolean): void {
+    if (this.enabled === enabled && this.outside === outside && this.inside === inside) {
+      return;
+    }
+    this.enabled = enabled;
+    this.outside = outside;
+    this.inside = inside;
+    if (!this.showInside()) {
+      this.mode = PipMode.HIDDEN;
+    }
+    this.notify();
+  }
+
+  /// 软件内浮层是否该出现。
+  showInside(): boolean {
+    return this.enabled && this.inside;
+  }
+
+  /// 软件外（系统悬浮窗）是否该出现。
+  showOutside(): boolean {
+    return this.enabled && this.outside;
   }
 
   isVisible(): boolean {

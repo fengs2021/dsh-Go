@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
+import '../../state/pip_prefs.dart';
 import '../../remote/remote_background.dart';
 import '../../runtime/background_net.dart';
 import '../../runtime/background_protection.dart';
@@ -468,6 +469,7 @@ class _SuspendedPageState extends _ProtectionPageState<_SuspendedPage> {
         ),
         if (!ios) _experimentsSection(context),
         if (!ios) const _RemoteBackgroundSection(),
+        if (!ios) const _PipSettingsSection(),
       ],
     );
   }
@@ -500,6 +502,7 @@ class _SuspendedPageState extends _ProtectionPageState<_SuspendedPage> {
           ],
         ),
         if (os == 'ohos') const _RemoteBackgroundSection(),
+        if (os == 'ohos') const _PipSettingsSection(),
         SettingsSection(
           title: l10n.harmonyBackgroundLong,
           children: [
@@ -691,6 +694,50 @@ class _VendorRowState extends State<_VendorRow> {
               child: _open ? steps : const SizedBox(width: double.infinity),
             ),
           ),
+      ],
+    );
+  }
+}
+
+/// 悬浮窗三个开关：总开关 / 软件内 / 软件外。只有鸿蒙实现了悬浮窗。
+class _PipSettingsSection extends ConsumerWidget {
+  const _PipSettingsSection();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
+    final prefs = ref.watch(pipPrefsProvider).value;
+    final value = prefs ?? const PipPrefs();
+    final controller = ref.read(pipPrefsProvider.notifier);
+    return SettingsSection(
+      title: l10n.harmonyPipTitle,
+      footer: Text(l10n.harmonyPipFooter),
+      children: [
+        SettingsSwitchTile(
+          key: const ValueKey('pip-window-enabled'),
+          title: l10n.harmonyPipUseTitle,
+          subtitle: l10n.harmonyPipUseHint,
+          value: value.enabled,
+          onChanged: prefs == null ? null : (on) => unawaited(controller.setEnabled(on)),
+        ),
+        SettingsSwitchTile(
+          key: const ValueKey('pip-window-inside'),
+          title: l10n.harmonyPipInsideTitle,
+          subtitle: l10n.harmonyPipInsideHint,
+          value: value.inside,
+          onChanged: prefs == null || !value.enabled
+              ? null
+              : (on) => unawaited(controller.setInside(on)),
+        ),
+        SettingsSwitchTile(
+          key: const ValueKey('pip-window-outside'),
+          title: l10n.harmonyPipOutsideTitle,
+          subtitle: l10n.harmonyPipOutsideHint,
+          value: value.outside,
+          onChanged: prefs == null || !value.enabled
+              ? null
+              : (on) => unawaited(controller.setOutside(on)),
+        ),
       ],
     );
   }

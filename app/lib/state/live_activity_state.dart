@@ -10,6 +10,7 @@ import '../notify/live_activity.dart';
 import 'package:dsh_client/dsh_client.dart' show AssistantChatItem, ChatItem, ToolChatItem, ToolStatus;
 
 import '../pip/pip_window.dart';
+import 'pip_prefs.dart' show PipPrefs, pipPrefsProvider;
 import 'chat_state.dart' show chatProvider;
 import '../notify/live_art.dart';
 import '../pets/pet_signals.dart';
@@ -83,9 +84,17 @@ final liveActivityBridgeProvider = Provider<void>((ref) {
     ref.onDispose(() => unawaited(channel.live(const LivePush(enabled: false))));
     // 画中画浮窗吃的是同一份实时活动：在跑时贴一枚胶囊，退到后台交给原生系统悬浮窗。
     const pip = PipWindow();
+    // 三个开关（总/软件外/软件内）：变化时先告诉原生，再重算当前该显示什么。
+    ref.listen<AsyncValue<PipPrefs>>(pipPrefsProvider, (previous, next) {
+      final prefs = next.value ?? const PipPrefs();
+      if (previous?.value == prefs) return;
+      unawaited(pip.setPrefs(enabled: prefs.enabled, outside: prefs.outside, inside: prefs.inside));
+      unawaited(_feedPip(pip, ref.read(livePushProvider), prefs));
+    }, fireImmediately: true);
     ref.listen<LivePush>(livePushProvider, (previous, next) {
       if (previous == next) return;
-      unawaited(_feedPip(pip, next));
+      final prefs = ref.read(pipPrefsProvider).value ?? const PipPrefs();
+      unawaited(_feedPip(pip, next, prefs));
     }, fireImmediately: true);
     ref.listen<_PipDetail?>(_pipDetailProvider, (previous, next) {
       if (previous == next) return;
@@ -165,7 +174,7 @@ String _clip(String text) {
 
 /// 把实时活动翻译成浮窗要的三样东西：说什么、什么色的点、要不要自动升系统悬浮窗。
 /// 在跑才升应用内胶囊；等你/出错误切琥珀并收起，交给通知去提醒。
-Future<void> _feedPip(PipWindow pip, LivePush push) async {
+Future<void> _feedPip(PipWindow pip, LivePush push, PipPrefs prefs) async {
   final activity = push.enabled ? push.activity : null;
   if (activity == null) {
     await pip.setContent(title: '');
@@ -180,8 +189,13 @@ Future<void> _feedPip(PipWindow pip, LivePush push) async {
     LiveKind.done => PipGlow.normal,
   };
   await pip.setContent(title: activity.title, status: activity.text, glow: glow);
-  await pip.setFloatAuto(activity.kind == LiveKind.running || activity.kind == LiveKind.waiting);
-  if (activity.kind == LiveKind.running) {
+  // 软件外：总开关或软件外关掉时不再自动升窗，并立刻收掉已经升起的。
+  final wantsOutside = prefs.showOutside &&
+      (activity.kind == LiveKind.running || activity.kind == LiveKind.waiting);
+  await pip.setFloatAuto(wantsOutside);
+  if (!wantsOutside) await pip.hideFloat();
+  // 软件内：只有在跑的时候贴胶囊，且要软件内开关打开。
+  if (prefs.showInside && activity.kind == LiveKind.running) {
     await pip.show(compact: true);
   } else {
     await pip.hide();

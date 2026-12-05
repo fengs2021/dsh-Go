@@ -19962,6 +19962,54 @@ abstract class L10n {
   /// **'单独尝试计算任务长时任务，只记录系统答复，不改变默认路径。'**
   String get harmonyProbeTaskKeepingHint;
 
+  /// No description provided for @harmonyPipTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'悬浮窗'**
+  String get harmonyPipTitle;
+
+  /// No description provided for @harmonyPipUseTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'使用悬浮窗'**
+  String get harmonyPipUseTitle;
+
+  /// No description provided for @harmonyPipUseHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'关掉后软件内、软件外都不再显示；重新打开时按下面两项决定。'**
+  String get harmonyPipUseHint;
+
+  /// No description provided for @harmonyPipInsideTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'软件内悬浮窗'**
+  String get harmonyPipInsideTitle;
+
+  /// No description provided for @harmonyPipInsideHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'在当前对话页上叠一枚可拖动的小窗，显示这一轮在做什么。'**
+  String get harmonyPipInsideHint;
+
+  /// No description provided for @harmonyPipOutsideTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'软件外悬浮窗'**
+  String get harmonyPipOutsideTitle;
+
+  /// No description provided for @harmonyPipOutsideHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'切到别的应用或桌面时，用系统悬浮窗继续显示进度；需要系统允许悬浮窗。'**
+  String get harmonyPipOutsideHint;
+
+  /// No description provided for @harmonyPipFooter.
+  ///
+  /// In zh, this message translates to:
+  /// **'悬浮窗只在本机引擎跑任务时出现；关掉系统悬浮窗不影响软件内那一层。'**
+  String get harmonyPipFooter;
+
   /// No description provided for @hostDetailsConnectionType.
   ///
   /// In zh, this message translates to:

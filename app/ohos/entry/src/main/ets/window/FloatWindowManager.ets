@@ -73,6 +73,10 @@ export class FloatWindowManager {
       hilog.warn(DOMAIN, TAG, 'show ignored: manager not initialised');
       return false;
     }
+    if (!PipState.getInstance().showOutside()) {
+      // 设置里关掉了「软件外悬浮窗」，退到后台也不升窗。
+      return false;
+    }
     if (this.isShowing()) {
       if (this.compact !== compact) {
         await this.setCompact(compact);

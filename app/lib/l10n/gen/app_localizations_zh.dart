@@ -10757,6 +10757,30 @@ class L10nZh extends L10n {
   String get harmonyProbeTaskKeepingHint => '单独尝试计算任务长时任务，只记录系统答复，不改变默认路径。';
 
   @override
+  String get harmonyPipTitle => '悬浮窗';
+
+  @override
+  String get harmonyPipUseTitle => '使用悬浮窗';
+
+  @override
+  String get harmonyPipUseHint => '关掉后软件内、软件外都不再显示；重新打开时按下面两项决定。';
+
+  @override
+  String get harmonyPipInsideTitle => '软件内悬浮窗';
+
+  @override
+  String get harmonyPipInsideHint => '在当前对话页上叠一枚可拖动的小窗，显示这一轮在做什么。';
+
+  @override
+  String get harmonyPipOutsideTitle => '软件外悬浮窗';
+
+  @override
+  String get harmonyPipOutsideHint => '切到别的应用或桌面时，用系统悬浮窗继续显示进度；需要系统允许悬浮窗。';
+
+  @override
+  String get harmonyPipFooter => '悬浮窗只在本机引擎跑任务时出现；关掉系统悬浮窗不影响软件内那一层。';
+
+  @override
   String get hostDetailsConnectionType => '连接方式';
 
   @override

@@ -29,6 +29,8 @@ export struct FloatingPip {
   @State private posX: number = 0;
   @State private posY: number = 0;
   @State private dotAlpha: number = 1;
+  /// 软件内悬浮窗的总开关（设置页控制）。
+  @State private prefsOn: boolean = true;
 
   private state: PipState = PipState.getInstance();
   private startX: number = 0;
@@ -78,6 +80,7 @@ export struct FloatingPip {
     this.title = this.state.title;
     this.status = this.state.status;
     this.theme = this.state.theme;
+    this.prefsOn = this.state.showInside();
     if (this.glow === PipGlow.ATTENTION) {
       this.startBreathing();
     } else {
@@ -149,7 +152,7 @@ export struct FloatingPip {
   }
 
   private visible(): boolean {
-    return this.mode !== PipMode.HIDDEN;
+    return this.mode !== PipMode.HIDDEN && this.prefsOn;
   }
 
   @Builder

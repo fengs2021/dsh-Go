@@ -11363,6 +11363,32 @@ class L10nEn extends L10n {
       'Tries the compute continuous task once and records the system\'s answer without changing the default path.';
 
   @override
+  String get harmonyPipTitle => 'Floating window';
+
+  @override
+  String get harmonyPipUseTitle => 'Use the floating window';
+
+  @override
+  String get harmonyPipUseHint => 'Turns off both kinds; when back on, the two switches below decide.';
+
+  @override
+  String get harmonyPipInsideTitle => 'Inside the app';
+
+  @override
+  String get harmonyPipInsideHint => 'A draggable card over the chat page showing what this turn is doing.';
+
+  @override
+  String get harmonyPipOutsideTitle => 'Outside the app';
+
+  @override
+  String get harmonyPipOutsideHint =>
+      'Keep showing progress in a system window after you switch away; the system must allow it.';
+
+  @override
+  String get harmonyPipFooter =>
+      'The window only appears while the local engine runs a turn; turning off the system window leaves the in-app one alone.';
+
+  @override
   String get hostDetailsConnectionType => 'Connection type';
 
   @override

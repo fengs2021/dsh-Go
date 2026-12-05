@@ -135,5 +135,13 @@
   "harmonyKeepAwakeHint": "申请数据传输长时任务并每 4 分钟刷新进度；只用于真机测量，不代表一定能过夜。",
   "harmonyKeepAwakeFooter": "系统会在通知栏显示常驻通知；删掉通知会立刻结束该任务。",
   "harmonyProbeTaskKeeping": "测试 TASK_KEEPING 资格",
-  "harmonyProbeTaskKeepingHint": "单独尝试计算任务长时任务，只记录系统答复，不改变默认路径。"
+  "harmonyProbeTaskKeepingHint": "单独尝试计算任务长时任务，只记录系统答复，不改变默认路径。",
+  "harmonyPipTitle": "悬浮窗",
+  "harmonyPipUseTitle": "使用悬浮窗",
+  "harmonyPipUseHint": "关掉后软件内、软件外都不再显示；重新打开时按下面两项决定。",
+  "harmonyPipInsideTitle": "软件内悬浮窗",
+  "harmonyPipInsideHint": "在当前对话页上叠一枚可拖动的小窗，显示这一轮在做什么。",
+  "harmonyPipOutsideTitle": "软件外悬浮窗",
+  "harmonyPipOutsideHint": "切到别的应用或桌面时，用系统悬浮窗继续显示进度；需要系统允许悬浮窗。",
+  "harmonyPipFooter": "悬浮窗只在本机引擎跑任务时出现；关掉系统悬浮窗不影响软件内那一层。"
 }

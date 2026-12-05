@@ -35,6 +35,10 @@ class PipWindow {
   Future<bool> setDetail({required String detail, String tool = '', int toolsDone = 0}) =>
       _invoke('setDetail', {'detail': detail, 'tool': tool, 'toolsDone': toolsDone});
 
+  /// 三个开关：总开关、软件外、软件内。关掉哪一侧，原生立刻收掉那一侧。
+  Future<bool> setPrefs({required bool enabled, required bool outside, required bool inside}) =>
+      _invoke('setPrefs', {'enabled': enabled, 'outside': outside, 'inside': inside});
+
   /// 允许 App 退到后台时自动升起系统悬浮窗。
   Future<bool> setFloatAuto(bool enabled) => _invoke('floatAuto', {'enabled': enabled});
 
