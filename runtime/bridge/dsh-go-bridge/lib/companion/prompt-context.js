@@ -131,6 +131,31 @@ export function validatePromptContext(value) {
   return out;
 }
 
+// Match metadata to the assistant lines actually selected for this request.
+// The stored speech and Session events keep their original content.
+function withScreenDetails(session, options) {
+  const wanted = new Set(options.messages.filter(message =>
+    message.role === 'assistant' && message.id?.startsWith('screen:')).map(message => message.id));
+  if (!wanted.size) return options;
+  const notes = new Map();
+  for (let seq = session.seq - 1; seq >= 0 && wanted.size; seq--) {
+    const event = session.eventAt(seq);
+    if (event?.type !== 'assistant/message' || !wanted.delete(event.data.message.id)) continue;
+    const { saw, saidAtUtc } = event.data;
+    if (typeof saw === 'string' && saw.trim()) notes.set(event.data.message.id,
+      `<companion_context>${contextJson({ type: 'screen_utterance', saw, said_at_utc: saidAtUtc })}</companion_context>`);
+  }
+  let changed = false;
+  const messages = options.messages.map(message => {
+    const note = notes.get(message.id);
+    if (!note || message.content.some(part => part.type === 'text' && part.text === note)) return message;
+    changed = true;
+    return Object.freeze({ ...message,
+      content: Object.freeze([...message.content, Object.freeze({ type: 'text', text: note })]) });
+  });
+  return changed ? Object.freeze({ ...options, messages: Object.freeze(messages) }) : options;
+}
+
 // Internal callers pass the actual Agent/Session objects, never just a reused
 // sessionId. A ticket fences a query that was already awaiting storage at bind.
 export function createCompanionPromptContext({ now = Date.now, instanceId = randomUUID(),
@@ -138,7 +163,7 @@ export function createCompanionPromptContext({ now = Date.now, instanceId = rand
   const sessions = new Map(), tickets = new WeakMap(), disabledSessions = new WeakSet();
   const phoneArchives = new Map(), phoneRequests = new WeakMap(), retiredPhoneAgents = new WeakSet();
   const usage = createCompanionUsage({ now, instanceId, limits: usageLimits });
-  let closed = false, highWater = 0;
+  let closed = false, highWater = 0, leaseClock = 0, lastElapsed = Math.floor(performance.now());
   const available = () => {
     if (closed) throw new CompanionError(503, 'unavailable', 'Companion context instance was disposed');
   };
@@ -147,6 +172,10 @@ export function createCompanionPromptContext({ now = Date.now, instanceId = rand
     const value = now();
     if (!time(value)) throw new CompanionError(503, 'unavailable', 'Companion clock is unavailable');
     highWater = Math.max(highWater, value);
+    // A wall correction must not pause a prepared request's lifetime.
+    const elapsed = Math.floor(performance.now());
+    leaseClock = Math.max(value, leaseClock + elapsed - lastElapsed);
+    lastElapsed = elapsed;
     return value;
   };
   const changed = () => new CompanionError(409, 'session-unavailable', 'Companion session changed; synchronize again');
@@ -226,9 +255,9 @@ export function createCompanionPromptContext({ now = Date.now, instanceId = rand
     return value;
   }
   const owner = message => message?.source?.kind === 'user' && message.source.principal === undefined;
-  const expired = lease => highWater - lease.at > RECENT_MS;
+  const expired = lease => leaseClock - lease.at > RECENT_MS;
   function prune(value) {
-    usage.expireUnclaimed(value.session, highWater - RECENT_MS);
+    usage.expireUnclaimed(value.session, leaseClock - RECENT_MS);
     for (const map of [value.pending, value.parked]) {
       for (const [id, lease] of map) if (expired(lease)) map.delete(id);
     }
@@ -388,7 +417,7 @@ export function createCompanionPromptContext({ now = Date.now, instanceId = rand
       }
       if (value.phoneMemory) preparePhone(current, value.phoneMemory);
       if (!lease && !receipt?.committed) {
-        lease = { at: receipt?.at ?? highWater, events: value.events,
+        lease = { at: receipt?.at ?? leaseClock, events: value.events,
           memories: !current.memoryDisabled && !current.phone && ticket.epoch === current.memoryEpoch
             ? structuredClone(memories) : [], memoryEpoch: current.memoryEpoch,
           phoneMemory: value.phoneMemory, deviceContext: value.deviceContext &&
@@ -405,7 +434,7 @@ export function createCompanionPromptContext({ now = Date.now, instanceId = rand
           }
           current.profile = value.profile; current.revision++;
         }
-        current.receipts.set(value.requestId, { digest, at: highWater, committed: false });
+        current.receipts.set(value.requestId, { digest, at: leaseClock, committed: false });
       }
       if (time(lastHumanAt) && (current.lastHumanAt === undefined || lastHumanAt > current.lastHumanAt)) {
         current.lastHumanAt = lastHumanAt;
@@ -414,7 +443,7 @@ export function createCompanionPromptContext({ now = Date.now, instanceId = rand
       if (value.phoneMemory && usageSupported(agent)) usage.prepare(current.session, {
         sessionId: value.sessionId, requestId: value.requestId, archiveId: value.phoneMemory.archiveId,
         controlRevision: value.phoneMemory.controlRevision, historyAfterSeq: value.phoneMemory.historyAfterSeq,
-        preparedAt: receipt?.at ?? highWater,
+        preparedAt: receipt?.at ?? leaseClock,
       });
       return { ...describe(current), ...(value.profile ? {
         profileAccepted: JSON.stringify(current.profile) === JSON.stringify(value.profile) } : {}) };
@@ -462,6 +491,9 @@ export function createCompanionPromptContext({ now = Date.now, instanceId = rand
           current.events.some(e => e.id === event.id)) continue;
         current.events.push(event);
       }
+      // A delayed same-turn steer can carry older interactions. Use the
+      // phone's time and id ordering before keeping the most recent eight.
+      current.events.sort((a, b) => a.at - b.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
       current.events = current.events.slice(-8);
       if (!current.memoryDisabled && pending.memoryEpoch === current.memoryEpoch) current.memories = pending.memories;
       if (!current.phoneStale && (pending.phoneMemory || pending.deviceContext)) {
@@ -519,6 +551,7 @@ export function createCompanionPromptContext({ now = Date.now, instanceId = rand
     forRequest(agent, options) {
       if (retiredPhoneAgents.has(agent)) throw stalePhone();
       const current = lookupPhone(agent);
+      if (!closed && live(agent) && options.sessionId === agent.id) options = withScreenDetails(agent.session, options);
       if (!current || !current.phone && !current.activeInput) return options;
       at();
       if (options.sessionId !== agent.id || current.phoneStale) throw stalePhone();

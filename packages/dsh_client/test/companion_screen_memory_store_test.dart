@@ -27,9 +27,11 @@ void main() {
     String role = 'assistant',
     String session = 'light:screen',
     int offset = 480,
+    String? sourceHostKey,
   }) => store.submitMessage(
     id: id,
     sessionId: session,
+    sourceHostKey: sourceHostKey,
     role: role,
     text: text,
     saidAtUtc: now,
@@ -80,6 +82,167 @@ void main() {
     await directory.delete(recursive: true);
   });
 
+  for (final (label, first, second, pairs) in [
+    ('same saved host', 'local:one', 'local:one', true),
+    ('different saved hosts', 'local:one', 'ssh:two', false),
+    ('legacy screen', null, 'ssh:two', true),
+    ('legacy user', 'local:one', null, true),
+  ]) {
+    test('screen reply and extract after restart respect $label', () {
+      const screen = 'screen:duplicate:original';
+      const user = 'user:duplicate:later';
+      say(screen, '刚放到了片尾。', sourceHostKey: first);
+      final original = begin(claim(), role: character);
+      store.finishAgentMaintenance(turnId: original['id']! as String, complete: true);
+      now += 3000;
+      say(user, '这里刚跑完了。', role: 'user', sourceHostKey: second);
+      store.close();
+      open();
+      expect(store.screenMessageAnswered(screen), pairs);
+      final turn = begin(claim(), role: character);
+      final sources = (turn['sources']! as List).cast<MemoryRow>();
+      expect(sources.map((row) => row['id']), [if (pairs) screen, user]);
+      expect(sources.any((row) => row.containsKey('host_key')), isFalse);
+    });
+  }
+
+  for (final presented in [false, true]) {
+    test('only the bounded earlier reply supplies the failed screen proof (presented: $presented)', () {
+      const screen = 'screen:harbor:frame', older = 'user:harbor:older', later = 'user:harbor:later';
+      const middle = 'reply:user:harbor:older:answer', long = 'reply:user:harbor:later:answer';
+      say(screen, '我们看见灯塔亮了。');
+      if (presented) {
+        store.recordCompanionPresentation(
+          characterId: character,
+          presentationId: 'display-screen',
+          kind: 'assistant',
+          presentedAtMs: now,
+          assistantSourceId: screen,
+        );
+      }
+      final first = begin(claim(), role: character);
+      store.finishAgentMaintenance(turnId: first['id'] as String, complete: true);
+      now += 1000;
+      say(older, '是同一座。', role: 'user');
+      say(middle, '下一个港口还远。');
+      if (presented) {
+        store.recordCompanionPresentation(
+          characterId: character,
+          presentationId: 'display-answer',
+          kind: 'assistant',
+          presentedAtMs: now,
+          assistantSourceId: middle,
+        );
+      }
+      now += 1000;
+      say(later, '继续看。', role: 'user');
+      say(long, '很长的后续回答。' * 3000);
+      MemoryRow limited() => store.nextAgentMaintenance(
+        kind: 'extract',
+        offsetMinutes: 0,
+        forceTail: true,
+        estimateTokens: (text) => 1,
+        estimateContextTokens: (context) {
+          final ids = (context['sources'] as List).cast<MemoryRow>().map((row) => row['id']);
+          return ids.contains(long) ? 6001 : 100;
+        },
+      )!;
+      final turn = begin(limited(), role: character);
+      final ids = (turn['sources'] as List).cast<MemoryRow>().map((row) => row['id']);
+      expect(ids, containsAll([screen, older, later]));
+      expect(ids, isNot(contains(long)));
+      const input = {'collection': 'our_story', 'source': screen, 'text': '我们看见灯塔亮了。'};
+      database.execute('CREATE TABLE storage_pressure(data BLOB)');
+      database.execute(
+        'CREATE TEMP TRIGGER full_card BEFORE INSERT ON memory_cards '
+        'BEGIN INSERT INTO storage_pressure VALUES(zeroblob(1048576)); END',
+      );
+      final pages = database.select('PRAGMA page_count').single.values.single as int;
+      database.execute('PRAGMA max_page_count=${pages + 8}');
+      expect(
+        () => write(turn, 'first', 'remember', input),
+        throwsA(isA<SqliteException>().having((e) => e.resultCode, 'full', 13)),
+      );
+      store.finishAgentMaintenance(
+        turnId: turn['id'] as String,
+        complete: true,
+        storageFullWrites: [(tool: 'remember', input: input)],
+      );
+      expect(
+        {
+          for (final row in store.messages())
+            if ([older, later].contains(row['id'])) row['id']: row['extraction_state'],
+        },
+        {older: 'pending', later: 'done'},
+      );
+      store.close();
+      open();
+      final retry = begin(limited(), role: character);
+      expect(write(retry, 'again', 'remember', input).targetId, isNotNull);
+      store.finishAgentMaintenance(turnId: retry['id'] as String, complete: true);
+      expect(store.cards().map((row) => row['text']), [input['text']]);
+    });
+  }
+
+  for (final alreadySaved in [false, true]) {
+    test('a full write using completed screen context retains the pending reply (saved: $alreadySaved)', () {
+      const screen = 'screen:trip:original', reply = 'user:trip:later';
+      const input = {'collection': 'our_story', 'source': screen, 'text': '我们一起看了星星。'};
+      say(screen, '我们一起看了星星。', sourceHostKey: 'local:one');
+      final previous = begin(claim(), role: character);
+      store.finishAgentMaintenance(turnId: previous['id']! as String, complete: true);
+      now += 3000;
+      say(reply, '哈哈，你也看见了。', role: 'user', sourceHostKey: 'local:one');
+      say('other', '早上好。', role: 'user', session: 'different-room');
+      var turn = begin(claim(), role: character);
+      if (alreadySaved) {
+        expect(write(turn, 'first', 'remember', input).targetId, isNotNull);
+        store.finishAgentMaintenance(turnId: turn['id']! as String, complete: false);
+        store.close();
+        open();
+        turn = begin(claim(), role: character);
+      }
+      database.execute('CREATE TABLE storage_pressure(data BLOB)');
+      database.execute("CREATE TEMP TRIGGER full_receipt BEFORE INSERT ON memory_agent_calls WHEN NEW.call_id='save' "
+          'BEGIN INSERT INTO storage_pressure VALUES(zeroblob(1048576)); END');
+      final pages = database.select('PRAGMA page_count').single.values.single as int;
+      database.execute('PRAGMA max_page_count=${pages + 8}');
+      expect(() => write(turn, 'save', 'remember', input),
+          throwsA(isA<SqliteException>().having((error) => error.resultCode, 'code', SqlError.SQLITE_FULL)));
+      store.finishAgentMaintenance(turnId: turn['id']! as String, complete: true,
+          storageFullWrites: [(tool: 'remember', input: input)]);
+      expect({for (final row in store.messages()) row['id']: row['extraction_state']},
+          {screen: 'done', reply: alreadySaved ? 'done' : 'pending', 'other': 'done'});
+      database.execute('DROP TRIGGER full_receipt');
+      if (!alreadySaved) {
+        final retry = begin(claim(), role: character);
+        expect(write(retry, 'save-again', 'remember', input).targetId, isNotNull);
+        store.finishAgentMaintenance(turnId: retry['id']! as String, complete: true);
+      }
+      expect(store.cards().map((row) => row['text']), [input['text']]);
+    });
+  }
+
+  test('an untagged middle message cannot link two distinct known hosts', () {
+    const screen = 'screen:duplicate:original';
+    void complete() {
+      final turn = begin(claim(), role: character);
+      store.finishAgentMaintenance(turnId: turn['id']! as String, complete: true);
+    }
+    say(screen, '刚放到了片尾。', sourceHostKey: 'local:one');
+    complete();
+    now += 3000;
+    say('user:duplicate:older', '第一句。', role: 'user');
+    complete();
+    now += 3000;
+    say('user:duplicate:latest', '第二句。', role: 'user', sourceHostKey: 'ssh:two');
+    store.close();
+    open();
+    expect(store.screenMessageAnswered(screen), isTrue);
+    final sources = (begin(claim(), role: character)['sources']! as List).cast<MemoryRow>();
+    expect(sources.map((row) => row['id']), ['user:duplicate:latest']);
+  });
+
   test('screen speech queues once by its existing ID; ordinary assistant speech stays out', () {
     const text = '这么晚还在改代码，我陪你再看一会。';
     say('screen:host:one', text);
@@ -128,6 +291,102 @@ void main() {
     expect(store.messages().single['extraction_state'], 'done');
   });
 
+  for (final (fact, detail, remainder) in [
+    ('ma', 'ma\u0301', null),
+    ('ma', 'ma\u0323\u0301', null),
+    ('ma', 'a\u0301ma', null),
+    ('ma', 'a\u0323\u0301ma', null),
+    ('ma\u0301', 'ma\u0301s', null),
+    ('ma\u0301', 'ma\u0301\u0323', null),
+    ('ma', 'má', null),
+    ('má', 'ma\u0301', null),
+    ('ma', '${'。' * 17}ma\u0301', null),
+    ('ma', 'MA', '读到\n。读完了。'),
+    ('ma', '\u0301ma', '读到 \u0301\n。读完了。'),
+    ('ma', 'a\u0301，ma', '读到 a\u0301，\n。读完了。'),
+    ('ma', 'ma\u0301，ma', '读到 ma\u0301，\n。读完了。'),
+    ('ma\u0301', 'ma\u0301', '读到\n。读完了。'),
+    ('ma', '山ma', '读到 山\n。读完了。'),
+    ('ma', '🏔️ma', '读到 🏔️\n。读完了。'),
+    ('1', '1.5', null),
+  ]) {
+    test('forgotten Latin words with combining marks after reopen: $fact in $detail', () {
+      final original = say('user:host:word', fact, role: 'user');
+      final turn = store.beginAgentTurn(
+        messageId: original['id']! as String, expectedSourceRev: 1, shownCardRevisions: const {},
+      );
+      final card = write(turn, 'save-word', 'remember', {'collection': 'our_story', 'text': fact});
+      expect(card.applied, isTrue);
+      store.closeAgentTurn(turn['id']! as String);
+      final spoken = '读到 $detail。读完了。';
+      final screen = store.submitMessage(
+        id: 'screen:host:word', sessionId: 'light:screen', role: 'assistant', text: spoken,
+        characterId: character, saidAtUtc: ++now, offsetMinutes: 0, screenSaw: detail, screenAppLabel: detail,
+      );
+      store.deleteCard(id: card.targetId!, expectedRowRev: 1);
+      store.close();
+      open();
+      final sources = (begin(claim(), role: character)['sources']! as List).cast<MemoryRow>();
+      final projected = sources.single;
+      expect(projected['id'], screen['id']);
+      expect(projected['text'], remainder ?? spoken);
+      for (final key in ['screen_saw', 'screen_app_label']) {
+        expect(projected[key], remainder == null ? detail : null);
+      }
+      expect(store.messages().singleWhere((row) => row['id'] == screen['id'])['text'], spoken);
+    });
+  }
+
+  const timing = '这段用时1.5秒。';
+  for (final (fact, detail, retained) in [
+    ('I like tea.', '“I like tea!”', false),
+    ('I like tea.', '“I like tea! ”', false),
+    ('I like tea.', '「I like tea?\u3000」', false),
+    ('I like tea.', '"I like tea!\t"', false),
+    ('I like tea.', '“I like tea!\n”', true),
+    ('I like tea.', '“I like tea!\u2028”', true),
+    ('I like tea.', '《“I like tea! ”》', true),
+    ('I like tea.', '15"I like tea! "', true),
+    (timing, '字幕「这段用时1.5秒！」', false),
+    (timing, '对白“这段用时1.5秒？”', false),
+    (timing, '对白"这段用时1.5秒!"', false),
+    (timing, '片名《「这段用时1.5秒！」》', true),
+    (timing, '对白“这段用时1.50秒！”', true),
+    (timing, '对白“这段用时1.5秒以上！”', true),
+    ('字幕。', '字幕「欢迎！」', true),
+    ('对白。', '“欢迎！”对白', true),
+    ('事实。', '"欢迎！"事实！"再见！"', true),
+    ('事实。', '字幕“她说「事实！」。”', false),
+    ('新品上市。', '15"新品上市！"有赠品！"', true),
+    ('有赠品。', '15"新品上市！"有赠品！"', false),
+    ('事实。', '６"屏幕字幕"事实！"', false),
+    ('事实。', '"型号22"的屏幕上写着"事实！"', false),
+  ]) {
+    test('forgetting a quoted screen sentence after reopening the archive: $fact in $detail', () {
+      final original = say('user:host:timing', fact, role: 'user');
+      final turn = store.beginAgentTurn(
+        messageId: original['id']! as String, expectedSourceRev: 1, shownCardRevisions: const {},
+      );
+      final card = write(turn, 'save-timing', 'remember', {'collection': 'our_story', 'text': fact});
+      expect(card.applied, isTrue);
+      store.closeAgentTurn(turn['id']! as String);
+      const spoken = '这场比赛真好看。';
+      final screen = store.submitMessage(
+        id: 'screen:host:race', sessionId: 'light:screen', role: 'assistant', text: spoken,
+        characterId: character, saidAtUtc: ++now, offsetMinutes: 480, screenSaw: detail, screenAppLabel: '比赛直播',
+      );
+      store.deleteCard(id: card.targetId!, expectedRowRev: 1);
+      store.close();
+      open();
+      final sources = (begin(claim(), role: character)['sources']! as List).cast<MemoryRow>();
+      expect(sources.single['id'], screen['id']);
+      expect(sources.single['text'], spoken);
+      expect(sources.single['screen_app_label'], '比赛直播');
+      expect(sources.single['screen_saw'], retained ? detail : null);
+      expect(store.messages().singleWhere((row) => row['id'] == screen['id'])['screen_saw'], detail);
+    });
+  }
+
   test('an immediate real reply retains the prior screen line after its own extraction finished', () {
     say('screen:host:before', '这一集到这里就结束啦。');
     final earlier = begin(claim(), role: character);
@@ -175,6 +434,187 @@ void main() {
       final first = say(user, exchanges[index].user, role: 'user');
       now += const Duration(minutes: 6).inMilliseconds;
       return [first, say('reply:$user:model-$index', exchanges[index].assistant)];
+    }
+
+    for (final history in ['other rooms', 'other characters', 'both']) {
+      test('bound replay reads its host prefix independently of $history', () {
+        const prefix = 'screen:room:%_🪼:';
+        final first = say('${prefix}z', '第一句。');
+        final second = say('${prefix}a', '后来补充的一句。');
+        final other = store.ensureCompanionCharacter(sourceKey: 'local:other')['id']! as String;
+        int pages() => database.status(StatusParameter.cacheHit).current + database.status(StatusParameter.cacheMiss).current;
+        int measureAfter(int start, int end) {
+          for (var i = start; i < end; i++) {
+            if (history != 'other characters') {
+              say('user:past:$i', '以前的对话。', role: 'user');
+              say('screen:elsewhere:$i', '另一间屋子的画面。');
+            }
+            if (history != 'other rooms') {
+              store.submitMessage(
+                id: '${prefix}other-$i', sessionId: store.lightSessionId, characterId: other,
+                text: '另一个角色。', role: 'assistant', saidAtUtc: now, offsetMinutes: 0,
+              );
+            }
+          }
+          final before = pages();
+          final rows = store.modelMessages(characterId: character, idPrefix: prefix);
+          final read = pages() - before;
+          expect(rows.map((row) => row['id']), [first['id'], second['id']]);
+          expect(rows.map((row) => row['text']), ['第一句。', '后来补充的一句。']);
+          return read;
+        }
+
+        final short = measureAfter(0, 16);
+        expect(measureAfter(16, 512), lessThanOrEqualTo(short * 2));
+      });
+    }
+
+    test('an unanchored claim keeps ordinary facts without repeatedly reading the same history', () {
+      final originals = <MemoryRow>[];
+      for (var i = 0; i < 8; i++) {
+        final user = companionUserMessageId('host:part', 'ordinary-$i');
+        now += 1000;
+        originals.add(say(user, '我今天在练笛子，第 $i 轮。', role: 'user'));
+        now += 1000;
+        originals.add(say('reply:$user:model-$i', '这一轮接着慢慢练。'));
+      }
+      now += const Duration(days: 2).inMilliseconds;
+      var reads = 0;
+      database.trace = SqliteTraceCallback((event) {
+        if (event is SqliteTraceStatement) {
+          final sql = event.sql ?? '';
+          if (sql.contains('FROM memory_messages m') && sql.contains('ORDER BY m.first_seq DESC LIMIT 1')) reads++;
+        }
+        return 0;
+      });
+      final MemoryRow parent;
+      try {
+        parent = store.nextAgentMaintenance(
+          kind: 'extract', offsetMinutes: 0, estimateTokens: (_) => 1,
+          estimateContextTokens: (_) => 1, forceTail: true,
+        )!;
+      } finally {
+        database.trace = null;
+      }
+      final turn = begin(parent, role: character);
+      final users = originals.where((row) => row['role'] == 'user').toList();
+      final sources = (turn['sources'] as List).cast<MemoryRow>();
+      expect(sources.map((row) => row['id']), users.map((row) => row['id']));
+      for (var i = 0; i < users.length; i++) {
+        expect(sources[i]['text'], users[i]['text']);
+        expect(sources[i]['said_at_utc'], users[i]['said_at_utc']);
+        expect(sources[i]['source_rev'], users[i]['source_rev']);
+      }
+      expect(write(turn, 'ordinary-fact', 'remember', {
+        'source': users.first['id'], 'text': '他今天在练笛子。',
+      }).applied, isTrue);
+      final card = store.cards().single;
+      expect(card['collection'], 'about_you');
+      expect((card['evidence'] as List).map((row) => (row as MemoryRow)['message_id']), [users.first['id']]);
+      finish(turn);
+      expect(store.messages().where((row) => row['role'] == 'user').map((row) => row['extraction_state']),
+          everyElement('done'));
+      expect(store.messages().where((row) => row['role'] == 'assistant').map((row) => row['extraction_reason']),
+          everyElement('not_real_user'));
+      // One predecessor lookup per original is enough, including the empty
+      // lookup before the first user. No wall-clock performance threshold.
+      expect(reads, greaterThan(0));
+      expect(reads, lessThanOrEqualTo(originals.length));
+    });
+
+    test('a new claim sees a late reply and then its edited revision after an earlier lookup', () {
+      final screen = say('screen:host:part:late-reply', '片尾的灯塔又亮了。');
+      now += 1000;
+      final user = say('user:host:part:late-reply', '刚才你也一直在看。', role: 'user');
+      final first = begin(claim(), role: character);
+      expect((first['sources'] as List).map((row) => (row as MemoryRow)['id']), [screen['id'], user['id']]);
+      store.finishAgentMaintenance(turnId: first['id']! as String, complete: false);
+
+      now += 1000;
+      final reply = say('reply:${user['id']}:model', '我还想再看一遍那个片尾。');
+      final second = begin(claim(), role: character);
+      expect(second['claim_id'], isNot(first['claim_id']));
+      expect((second['sources'] as List).map((row) => (row as MemoryRow)['id']),
+          [screen['id'], user['id'], reply['id']]);
+
+      now += const Duration(days: 2).inMilliseconds;
+      const corrected = '我在等灯塔转回来。';
+      store.editMessage(id: reply['id']! as String, expectedSourceRev: 1, text: corrected);
+      expect(store.isAgentTurnCurrent(second['id']! as String), isFalse);
+      final current = begin(claim(), role: character);
+      expect(current['claim_id'], isNot(second['claim_id']));
+      final sources = (current['sources'] as List).cast<MemoryRow>();
+      expect(sources.map((row) => row['id']), [screen['id'], user['id'], reply['id']]);
+      final fresh = sources.singleWhere((row) => row['id'] == reply['id']);
+      expect(fresh['text'], corrected);
+      expect(fresh['source_rev'], 2);
+      expect(fresh['said_at_utc'], reply['said_at_utc']);
+      expect(write(current, 'current-story', 'remember', {
+        'sources': sources.map((row) => row['id']).toList(),
+        'collection': 'our_story', 'text': '一起看片尾灯塔，他笑她也一直在等那束光。',
+      }).applied, isTrue);
+      final evidence = (store.cards().single['evidence'] as List).cast<MemoryRow>();
+      final proof = evidence.singleWhere((row) => row['message_id'] == reply['id']);
+      expect(proof['source_rev'], 2);
+      expect(proof['quote'], corrected);
+      finish(current);
+    });
+
+    for (final oldScreen in [false, true]) {
+      test('unrelated history keeps bounded extraction lookups (old screen: $oldScreen)', () {
+        if (oldScreen) {
+          say('screen:host:first', '海上的信号灯又亮了。');
+          finish(begin(claim(), role: character));
+          now += const Duration(hours: 2).inMilliseconds;
+        }
+        var round = 0;
+        void addRounds(int count) {
+          for (var i = 0; i < count; i++) {
+            final user = companionUserMessageId('host', 'ordinary-${round++}');
+            now += const Duration(minutes: 1).inMilliseconds;
+            say(user, '今天又跟家里聊了几句。', role: 'user');
+            say('reply:$user:saved', '嗯，我听着呢。');
+          }
+          while (true) {
+            final batch = store.nextBatch(forceTail: true, estimateTokens: (text) => text.length);
+            if (batch == null) break;
+            expect(store.commitExtraction(batch, {'operations': <MemoryRow>[]}), isTrue);
+          }
+        }
+
+        int pageReads() =>
+            database.status(StatusParameter.cacheHit).current + database.status(StatusParameter.cacheMiss).current;
+        ({int statements, int pages}) measure() {
+          store.close();
+          open();
+          final pending = say(companionUserMessageId('host', 'pending-$round'), '刚刚说到哪儿了？', role: 'user');
+          var statements = 0;
+          late MemoryRow parent;
+          database.trace = SqliteTraceCallback((event) {
+            if (event is SqliteTraceStatement) statements++;
+            return 0;
+          });
+          final before = pageReads();
+          try {
+            parent = claim();
+          } finally {
+            database.trace = null;
+          }
+          final pages = pageReads() - before;
+          final turn = begin(parent, role: character);
+          expect((turn['sources'] as List).map((source) => source['id']), [pending['id']]);
+          finish(turn);
+          return (statements: statements, pages: pages);
+        }
+
+        addRounds(8);
+        final short = measure();
+        addRounds(120);
+        final long = measure();
+        // A fixed number of statements can still visit every ordinary message.
+        expect(long.statements, lessThanOrEqualTo(short.statements * 2));
+        expect(long.pages, lessThanOrEqualTo(short.pages * 2));
+      });
     }
 
     test('six rounds recover completed earlier sources and the final saved assistant after reopening', () {
