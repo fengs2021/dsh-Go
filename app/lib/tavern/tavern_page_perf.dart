@@ -94,27 +94,45 @@ function dshCalm(doc){
 const tavernScopeJs = r'''
 function dshScope(m){
   var box=m.classList.contains('mes_text')?m:m.querySelector('.mes_text');if(!box)return;
+  dshScopeSheets(box,box.querySelectorAll('style'));
+}
+function dshScopeSheets(box,styles){
   var seen=dshScope.seen||(dshScope.seen=new WeakSet());
   var id=box.dataset.dshScope||(box.dataset.dshScope=String(dshScope.next=(dshScope.next||0)+1));
   var at='.mes_text[data-dsh-scope="'+id+'"]';
   // The page's root, as an element name (not a ::part(body) argument), and
   // `html body` / `html > body` / `:root body`, which are one root here.
   var chain=/(^|[\s,>+~(])(?:html|:root)\s*>?\s*(?=body(?![\w-]))/gi;
-  var top=/(^|[\s,>+~]|(?<!::part)\()(?:html|body|:root)(?=$|[\s,>+~.#:\[)])/gi;
+  var top=/(^|::part\(|[\s,>+~(])(?:html|body|:root)(?=$|[\s,>+~.#:\[)])/gi;
   function rules(list){
     for(var i=0;i<list.length;i++){
       var r=list[i],sel=r.selectorText;
       if(sel){
-        var scoped=sel.replace(chain,'$1').replace(top,'$1'+at);
+        var scoped=sel.replace(chain,'$1').replace(top,function(all,lead){return lead.length>1?all:lead+at;});
         if(scoped!==sel)r.selectorText=scoped;
       }
       if(r.cssRules)rules(r.cssRules);
     }
   }
-  [].forEach.call(box.querySelectorAll('style'),function(s){
+  [].forEach.call(styles,function(s){
     if(!s.sheet||seen.has(s.sheet))return;seen.add(s.sheet);
     try{rules(s.sheet.cssRules);}catch(e){}
   });
+}
+// A style gets a new sheet after its text changes. The load or error event
+// also reaches the chat for a newly added style, including one in a wrapper.
+function dshWatchStyles(chat){
+  function ready(e){
+    var style=e.target;
+    if(style.localName!=='style'||!style.sheet||dshScope.seen&&dshScope.seen.has(style.sheet))return;
+    var row=style;
+    while(row.parentElement&&row.parentElement!==chat)row=row.parentElement;
+    if(row.parentElement!==chat||!row.classList.contains('mes')||row.dataset.streaming)return;
+    var box=row.querySelector('.mes_text');
+    if(box&&box.dataset.dshScope&&box.contains(style))dshScopeSheets(box,[style]);
+  }
+  chat.addEventListener('load',ready,true);
+  chat.addEventListener('error',ready,true);
 }
 ''';
 
@@ -130,7 +148,16 @@ function dshOffscreen(){
     es.forEach(function(e){
       var m=e.target;
       if(!m._dshWatched)return;
-      m._dshIn=e.isIntersecting;place(m);
+      if(m._dshAnchor&&!e.isIntersecting){
+        // This entry may describe the replacement before restoreReading scrolled.
+        var rect=m.getBoundingClientRect();
+        if(rect.bottom>0&&rect.top<window.innerHeight){
+          // Request a fresh sample even if the reader leaves before IO has
+          // ever classified the restored row as intersecting.
+          io.unobserve(m);io.observe(m);return;
+        }
+      }
+      m._dshAnchor=false;m._dshIn=e.isIntersecting;place(m);
     });
   }
   var io=new IntersectionObserver(rowEntries,{rootMargin:'100% 0px'});
@@ -214,6 +241,7 @@ function dshOffscreen(){
       },true);
     },
     front:front,
+    reveal:function(m){m._dshAnchor=true;m._dshIn=true;place(m);},
     watch:function(m,tail){
       m._dshTail=tail;
       if(!m._dshWatched){
@@ -225,7 +253,7 @@ function dshOffscreen(){
       place(m);
     },
     unwatch:function(m){
-      m._dshWatched=false;io.unobserve(m);
+      m._dshAnchor=false;m._dshWatched=false;io.unobserve(m);
       if(m._dshSlots){
         m._dshSlots.forEach(function(slot){
           frontIo.unobserve(slot);near.delete(slot);drop(slot);slot._dshCreate=null;

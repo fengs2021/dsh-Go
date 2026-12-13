@@ -93,7 +93,8 @@ internal class ManagedSkillRequest private constructor(
         const val MAX_FILES = 64
         const val MAX_FILE_BYTES = 512 * 1024
         const val MAX_BYTES = 1024 * 1024
-        private val names = setOf("dsh-go-ui", "dsh-go-plugin", "dsh-go-guide", "dsh-go-support", "companion-adapt", "pet-theme", "zhuoyitong")
+        // 必须与 ArkTS 侧 MANAGED_SKILL_NAMES 一致，否则缺的那个会被当成「不是当前版本」而中断整批安装。
+        private val names = setOf("dsh-go-ui", "dsh-go-plugin", "dsh-go-guide", "dsh-go-support", "dsh-go-visual", "companion-adapt", "pet-theme", "zhuoyitong", "night-run")
         private val path = Regex("^[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$")
 
         /** Cheap bounded checks on the main thread; UTF-8 encoding happens on the runtime worker. */
@@ -135,6 +136,7 @@ internal data class ManagedSkillOutcome(val result: String? = null, val reason: 
  */
 internal object ManagedSkillInstaller {
     private const val MARKER = "# dsh-go:managed"
+    private const val MAX_LINKS = 40
     private val frontMatter = Regex("^---\\r?\\n([\\s\\S]*?)\\r?\\n---")
 
     private fun managed(text: String): Boolean = frontMatter.find(text)?.groupValues?.get(1)
@@ -169,7 +171,9 @@ internal object ManagedSkillInstaller {
             // another writer changing symlinks concurrently; rootfs swaps are serialized above.
             if (!dirPath.startsWith(rootPath)) return ManagedSkillOutcome("userOwned")
             for (path in bytes.keys) {
-                if (!File(dir, path).canonicalFile.toPath().startsWith(dirPath) ||
+                val file = File(dir, path)
+                if (!file.parentFile!!.canonicalFile.toPath().startsWith(dirPath) ||
+                    (!file.canonicalFile.toPath().startsWith(dirPath) && !l2sFile(root, file)) ||
                     !File(dir, "$path.dsh-go-tmp").canonicalFile.toPath().startsWith(dirPath)) {
                     return ManagedSkillOutcome("userOwned")
                 }
@@ -210,6 +214,24 @@ internal object ManagedSkillInstaller {
             // No file contents, token, path or filesystem error text crosses into runtime logs.
             return ManagedSkillOutcome(reason = "io")
         }
+    }
+
+    /** A complete PRoot pool chain is readable; publication still replaces the guest name. */
+    private fun l2sFile(root: File, file: File): Boolean {
+        val pool = File(root, "root/.l2s")
+        if (!Files.isDirectory(pool.toPath(), LinkOption.NOFOLLOW_LINKS)) return false
+        val directory = pool.canonicalFile.toPath()
+        if (!directory.startsWith(root.canonicalFile.toPath())) return false
+        var entry = file.toPath()
+        repeat(MAX_LINKS) {
+            if (!Files.isSymbolicLink(entry)) return false
+            val target = entry.resolveSibling(Files.readSymbolicLink(entry))
+            val parent = target.parent?.toFile()?.canonicalFile?.toPath() ?: return false
+            entry = parent.resolve(target.fileName)
+            if (entry.parent != directory) return false
+            if (Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS)) return true
+        }
+        return false
     }
 
     /** Bounded, strict UTF-8, with the same leading-BOM behavior as Dart File.readAsString. */

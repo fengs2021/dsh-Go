@@ -35,19 +35,29 @@ const localTranslationLimits = CotTranslationLimits(
 /// connected. Read only while a thinking block is open (auto-dispose), so a
 /// bundle switched on later shows up on the next open.
 final cotTranslationProvider = FutureProvider.autoDispose<CotTranslationLimits?>((ref) async {
+  const endpoint = 'cotTranslation/limits';
   final client = ref.watch(activeConnectionProvider).value?.client;
+  // 没有引擎侧通道时用 App 自带的本地翻译：它是这条链路的兜底，
+  // 所以「引擎没提供」与「引擎明确失败」要分开——前者落到本地，后者照常抛出。
   final hasLocal = ref.watch(localTranslatorProvider) != null;
-  if (client == null) return null;
+  CotTranslationLimits? fallback() => hasLocal ? localTranslationLimits : null;
+  if (client == null) return fallback();
+  if (!client.supportsEndpoint(endpoint)) return fallback();
   try {
     final limits = await client.cotTranslationLimits();
     if (limits.usable) return limits;
-  } catch (_) {
-    // No bundle, or a host too old to answer: fall through to our own channel.
+    return fallback();
+  } on Object catch (error) {
+    if (client.isOptionalEndpointAbsent(error, endpoint)) return fallback();
+    // A disabled bundle has no Gateway lookup, not a failed translation.
+    if (error is DshRemoteException &&
+        error.code == 'gateway/lookup-not-found' &&
+        (error.details.isEmpty || error.details['endpoint'] == endpoint)) {
+      return fallback();
+    }
+    rethrow;
   }
-  // With no channel of our own (tests, or a build that must not call the
-  // service) there is nothing to offer.
-  return hasLocal ? localTranslationLimits : null;
-});
+}, retry: (_, _) => null);
 
 /// The fallback request behind [reasoningTranslatorProvider]; null turns the
 /// fallback off (tests, or a build that must not talk to the service).
