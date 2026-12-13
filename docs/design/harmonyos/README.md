@@ -43,3 +43,4 @@ flowchart TD
 | [plugin-archive-wasm.zh.md](plugin-archive-wasm.zh.md) | 插件归档策略：放行 WebAssembly，只拒原生 addon |
 | [plugin-peer-graph.zh.md](plugin-peer-graph.zh.md) | 插件图的 peer 依赖按 npm 语义解析 |
 | [reasoning-auto-translation.zh.md](reasoning-auto-translation.zh.md) | 思维链默认翻译：App 侧自动翻译与本地兜底通道 |
+| [hap-offline-signing.zh.md](hap-offline-signing.zh.md) | 离线 HAP 签名：本地 keystore + 证书链 + profile 三件材料，不登录华为云 |

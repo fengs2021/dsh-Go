@@ -5,7 +5,7 @@
 
 ## 0. 一句话
 
-**AOT 走 GitHub Actions（macOS）→ 本地打未签名 HAP → HoKit（CDP 9222）重签 → hdc 装机。**
+**AOT 走 GitHub Actions（macOS）→ 本地打未签名 HAP → 离线签名（本地 keystore + 证书链 + profile）→ hdc 装机。**
 
 ## 1. 目录与产物
 
@@ -16,14 +16,11 @@
 | 未签名 HAP | `hap-build/dsh-ohos-vNN-unsigned.hap` | 同 |
 | 签名后 HAP | `hap-build/dsh-ohos-vNN-signed.hap` | 同 |
 | 构建脚本 | `scripts/fullhapNN.sh` | 同 |
-| 签名脚本 | `scripts/signNN.sh` | 同 |
-| HoKit 表达式 | `tools/hokit-asar/resign-expr-vNN.js`（仓库里另存 `scripts/resign-expr-vNN.js`） | 同 |
-| CDP 驱动 | `tools/hokit-asar/cdp.mjs` | 同 |
+| 签名脚本 | `scripts/sign-offline.sh`（离线；旧的 `scripts/signNN.sh` 走 HoKit/CDP，已弃用） | 同 |
 | AOT 取回 | `scripts/aot-fetch66.py` | — |
 | hdc 客户端 | `tools/hdc-oh/hdc.exe` | 同 |
 
-HoKit 自己的落点是 `C:\Users\liqih\AppData\Local\ho-kit\sign\output\<输入名>_signed.hap`，
-`signNN.sh` 再把它复制到 `hap-build/` 并打 md5/sha256。**以 `hap-build/` 的副本为准。**
+签名材料都在 `C:\Users\liqih\AppData\Local` 下（不经华为云，故不必登录）：keystore `ho-kit-110\resources\assets\tools\sign\store\ho-kit.p12`（别名 `hokit`、密码 `hokit9527`）、证书链 `ho-kit\sign\certs\hokit_debug_*.cer`（三段 PEM）、profile `ho-kit\sign\provisions\ccchimneyyy.dsh.go_*.p7b`。`sign-offline.sh` 自动挑选并校验三者公钥配对，产物直接写 `hap-build/`。
 
 ## 2. 第一步：AOT（Dart 侧产物，必须 macOS 编）
 
@@ -69,27 +66,31 @@ AOT=/root/bNN/aot bash scripts/fullhapNN.sh
 `app.so` 与 `flutter_assets`、放入原生库与运行时、跑 `tooling/ohos/audit-hap.py`
 逐项核对 HAP 内容与输入一致。**audit 过了才算包可用，install 成功不算。**
 
-## 4. 第三步：签名（HoKit）
+## 4. 第三步：签名（离线，不登录华为云）
 
-前置三件事，缺一不可：
+三份材料缺一不可，且**公钥必须互相配对**（脚本会校验；不配对时 `hap-sign-tool` 会报
+`Profile cert must a cert chain` 或签名失败）：
 
-1. **HoKit 已启动且带调试端口**
-   `"C:\Users\liqih\AppData\Local\Programs\HoKit\HoKit.exe" --remote-debugging-port=9222`
-   判据：`curl -s 127.0.0.1:9222/json/version` 返回 200（`cdp=200`）。
-2. **HoKit 已登录华为开发者账号**（`ho-kit/auth/user_info.json` 未过期）。
-3. **表达式在运行目录**：`cp scripts/resign-expr-vNN.js tools/hokit-asar/`
-   （仓库只提交 `scripts/` 那份，`tools/hokit-asar/` 是运行时目录）。
+| 材料 | 位置（`C:\Users\liqih\AppData\Local` 下） | 说明 |
+| --- | --- | --- |
+| keystore | `ho-kit-110\resources\assets\tools\sign\store\ho-kit.p12` | 别名 `hokit`，密码 `hokit9527` |
+| 证书链 | `ho-kit\sign\certs\hokit_debug_*.cer` | 三段 PEM：Root CA → Developer Relations CA → 叶证书 |
+| profile | `ho-kit\sign\provisions\ccchimneyyy.dsh.go_*.p7b` | 华为云签发，绑定 bundle + udid + ACL |
 
 执行：
 
 ```bash
-bash scripts/signNN.sh
-# 期望：HoKit 回报 "success": true，产物落到 hap-build/dsh-ohos-vNN-signed.hap
+bash scripts/sign-offline.sh hap-build/dsh-ohos-vNN-unsigned.hap
+# 期望：Sign Hap success!，产物落到 hap-build/dsh-ohos-vNN-signed.hap
 ```
 
-脚本里的关键约束：表达式写的是 **Windows 绝对路径**；HoKit 未报 success 一律判失败；
-产物不存在也判失败；最后打印 md5/sha256。
+profile 的选法：文件名里的 `<deviceId>` 是 **HoKit 自己的设备号**、不是 hdc 的 udid，
+所以按 bundle 前缀取候选后读 profile 内 `debug-info.device-ids` 过滤出绑定本设备的那份；
+同一设备有多份时优先带 `SYSTEM_FLOAT_WINDOW` 的（没有它「软件外悬浮窗」在正式包里没权限）。
 
+**只有这四种情况才需要重新登录华为云**：换 bundle、换设备、加新的 ACL、profile 过期。
+届时用 `tools/HapSigner-bin/HapSigner.exe --profile --bundle-name <name> --out <x.p7b> --udid <udid> --acl <perm>`
+生成后放进 `sign/provisions/` 即可。
 ## 5. 第四步：装机
 
 ```bash
@@ -116,8 +117,9 @@ $H install -r hap-build/dsh-ohos-vNN-signed.hap
 
 | 现象 | 原因 | 处理 |
 | --- | --- | --- |
-| `signNN: CDP ... 不可达` | HoKit 没起 / 没带端口 | 用带 `--remote-debugging-port=9222` 的参数重启 HoKit |
-| HoKit 报失败 | 未登录 / 证书过期 / 包名不在 Profile | 重新登录 HoKit；确认 bundleName 与 Profile 一致 |
+| `sign-offline: 本机没有绑定本设备的 ... profile` | 换设备或 profile 被清掉 | 用 HapSigner `--profile --bundle-name <name> --out <x.p7b> --udid <udid> --acl <perm>` 生成后放进 `sign/provisions/` |
+| `Profile cert must a cert chain` | 给了叶证书但没给完整链 | 用 `sign/certs/*.cer`（三段 PEM）整份，不要自己拆 |
+| 证书与私钥不匹配 | keystore 与证书链不是同源 | 三者公钥必须配对：`sign-offline.sh` 已校验；不配对就换 HoKit 下发的整套材料 |
 | `check-arkts: FAILED` + AOT 过期 | Dart 改了没重派 AOT | 推分支 → 派 workflow → `aot-fetch66.py` |
 | `install` 报 `[E001005]` / `[Empty]` | 手机不在网 / 熄屏后无线调试掉了 | `tconn` 重连；必要时扫网段 |
 | `aa start` 报 `10106102` | 设备锁屏 | `power-shell wakeup` + 上滑解锁 |
