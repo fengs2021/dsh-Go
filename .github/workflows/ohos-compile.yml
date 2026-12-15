@@ -26,13 +26,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: ohos-compile-${{ inputs.source_sha || github.ref }}
+  group: ohos-compile-m14-${{ inputs.source_sha || github.ref }}
   # 排队时不再互相顶掉：macOS 机位紧张时，取消会让每一轮都白等。
   cancel-in-progress: false
 
 jobs:
   compile:
-    runs-on: macos-latest
+    runs-on: macos-14
     timeout-minutes: 45
     env:
       FLUTTER_OHOS_TAG: 3.47.9-ohos-1.0.0
