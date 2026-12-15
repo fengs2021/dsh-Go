@@ -82,6 +82,9 @@ export class ContinuousTaskOwner {
       if (mode === backgroundTaskManager.BackgroundTaskMode.MODE_DATA_TRANSFER) {
         // A data-transfer task's progress notification must be a live view.
         request.backgroundTaskSubmodes = [backgroundTaskManager.BackgroundTaskSubmode.SUBMODE_LIVE_VIEW_NOTIFICATION];
+      } else {
+        // 任务模式也要带通知子类型：不带的话系统按「没有通知」拒绝（上游 #3676）。
+        request.backgroundTaskSubmodes = [backgroundTaskManager.BackgroundTaskSubmode.SUBMODE_NORMAL_NOTIFICATION];
       }
       request.wantAgent = agent;
       let started: backgroundTaskManager.ContinuousTaskNotification;
