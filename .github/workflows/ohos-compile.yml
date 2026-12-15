@@ -26,7 +26,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ohos-compile-m15-${{ inputs.source_sha || github.ref }}
+  group: ohos-compile-${{ github.run_id }}
   # 排队时不再互相顶掉：macOS 机位紧张时，取消会让每一轮都白等。
   cancel-in-progress: false
 
