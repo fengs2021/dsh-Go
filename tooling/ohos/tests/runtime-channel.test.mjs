@@ -160,6 +160,7 @@ controllerText = controllerText.replace("import common from '@ohos.app.ability.c
   .replace('LinuxControl, LinuxRunRequest', 'LinuxControl, type LinuxRunRequest')
   .replace("from './LinuxControl'", `from '${hostFixtureUrl}'`)
   .replace("from './BackgroundCompute'", `from '${hostFixtureUrl}'`)
+  .replace("import { KeepAwake } from './KeepAwake';", "const KeepAwake = { configure() {}, async start() { return 'off'; }, async stop() { return 'off'; }, state() { return 'off'; }, async probeTaskKeeping() { return 'no-ability'; } };")
   .replace("from './ManagedSkillService'", "from './ManagedSkillService.mts'")
   .replace("from './OhosRuntimeStorage'", "from './OhosRuntimeStorage.mts'");
 let transientText = (await fs.readFile(path.join(source, 'TransientTaskOwner.ets'), 'utf8'))
@@ -182,6 +183,10 @@ entryText = entryText.replace(/^import .*;\n/gm, '');
 await fs.writeFile(path.join(temp, 'EntryAbility.mts'),
   `import { RuntimeController } from './RuntimeController.mts';\nimport { FlutterAbility } from '${hostFixtureUrl}';\n` +
   `const OhosKeyboardLog = class { attach() {} detach() {} setForeground() {} };\n` +
+  `const hilog = { info() {}, warn() {}, error() {}, debug() {} };\n` +
+  `const workScheduler = { NetworkType: { NETWORK_TYPE_ANY: 0 }, startWork() {}, stopWork() {} };\n` +
+  `const FloatWindowManager = { getInstance() { return { init() {}, onForeground() {}, onBackground() {}, destroy() {} }; } };\n` +
+  `const PipPlugin = class {};\n` +
   `const VoicePlugin = { onForeground() {}, onBackground() {} };\n` +
   `const SpeechPlugin = { onForeground() {}, onBackground() {}, onDestroy() {} };\n` +
   `const CompanionVoicePlugin = { onForeground() {}, onBackground() {}, onDestroy() {} };\n` +
@@ -205,9 +210,12 @@ let phoneText = (await fs.readFile(path.join(source, '../phone/PhoneBridge.ets')
   .replace("from '../runtime/RuntimeCore'", "from './RuntimeCore.mts'")
   .replace("from './PhoneEffects'", `from '${hostFixtureUrl}'`);
 await fs.writeFile(path.join(temp, 'PhoneBridge.mts'), phoneText);
+await fs.writeFile(path.join(temp, 'HdcChannelStatus.mts'),
+  'export class HdcChannelStatus { constructor(_home) {} read() { return new Map(); } request() { return new Map([["at", Date.now()]]); } }\n');
 let pluginText = await fs.readFile(path.join(source, 'RuntimePlugin.ets'), 'utf8');
 pluginText = pluginText.replace("import { LinuxRunRequest } from './LinuxControl';", '');
 pluginText = pluginText.replace("from '../phone/PhoneBridge'", "from './PhoneBridge.mts'").replace(/^import .* from '@ohos\/flutter_ohos[^\n]+\n/gm, '')
+  .replace("from '../phone/HdcChannelStatus'", "from './HdcChannelStatus.mts'")
   .replace("import { BusinessError } from '@ohos.base';", '')
   .replace("import hilog from '@ohos.hilog';", 'const hilog = { info() {}, warn() {} };')
   .replace("from './RuntimeCore'", "from './RuntimeCore.mts'")

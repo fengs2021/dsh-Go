@@ -37,9 +37,14 @@ export const entryAbilityImports = Object.freeze({
   '../plugins/CompanionVoicePlugin': ['default'],
   '../plugins/StreamingAsrPlugin': ['default'],
   '../plugins/CompanionWidgetPlugin': ['default'],
+  '@ohos.hilog': ['default'],
+  '@ohos.app.ability.common': ['default'],
+  '../plugins/PipPlugin': ['default'],
+  '../window/FloatWindowManager': ['FloatWindowManager'],
   '@ohos.app.ability.Want': ['default'],
   '@ohos.app.ability.AbilityConstant': ['default'],
   '@ohos.window': ['default'],
+  '@ohos.resourceschedule.workScheduler': ['default'],
 });
 
 export function assertEntryAbilityImports(source) {
